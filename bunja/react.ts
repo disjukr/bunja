@@ -8,6 +8,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useReducer,
   useState,
 } from "react";
 import {
@@ -91,22 +92,25 @@ export function useBunja<T, Seed>(
   const readScope = scopeValuePairs
     ? createReadScopeFn(scopeValuePairs, defaultReadScope)
     : defaultReadScope;
+  if (__DEV__ && store._internalState?.instantiating) {
+    throw new Error(
+      "`useBunja` cannot be called inside a bunja init function.",
+    );
+  }
+  const { value, mount, deps, _isDisposed, bunjaInstance } = store.get(bunja, readScope);
+  const [, resolveAgain] = useReducer((revision: number) => revision + 1, 0);
+  // Unlike mount, _isDisposed is stable across lookups of the same instance.
+  useEffect(() => {
+    if (!_isDisposed()) return delayUnmount(mount)();
+    // Activity can replay this effect without rendering. Resolve again rather
+    // than remounting a disposed resource or keeping its old value in the UI.
+    resolveAgain();
+  }, [store, _isDisposed, ...deps]);
   if (__DEV__) {
-    if (store._internalState?.instantiating) {
-      throw new Error(
-        "`useBunja` cannot be called inside a bunja init function.",
-      );
-    }
-    const { value, mount, deps, bunjaInstance } = store.get(bunja, readScope);
-    useEffect(delayUnmount(mount), [store, ...deps]);
     useMemo(
       () => ({ storeId: store.id, bunja, scopeValuePairs, bunjaInstance }),
       [store, bunja, scopeValuePairs, bunjaInstance],
     );
-    return value;
-  } else {
-    const { value, mount, deps } = store.get(bunja, readScope);
-    useEffect(delayUnmount(mount), [store, ...deps]);
-    return value;
   }
+  return value;
 }

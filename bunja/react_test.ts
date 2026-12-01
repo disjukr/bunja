@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { deepStrictEqual, notStrictEqual } from "node:assert";
-import { createElement } from "react";
+import { Activity, createElement, memo, useEffect } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { bunja, createBunjaStore, createScope } from "./bunja.ts";
 import { BunjaStoreContext, useBunja } from "./react.ts";
@@ -51,4 +51,58 @@ test("React switches store ownership with equal scope values and exposes store i
     a.dispose(); b.dispose();
   }
   deepStrictEqual(events, ["start:1", "start:2", "stop:1", "stop:2"]);
+});
+
+test("React Activity reacquires a disposed Bunja when a memoized consumer reconnects", async () => {
+  const store = createBunjaStore();
+  const events: string[] = [];
+  const renders: number[] = [];
+  const commits: number[] = [];
+  let nextId = 0;
+  const model = bunja(() => {
+    const id = ++nextId;
+    bunja.effect(() => {
+      events.push(`start:${id}`);
+      return () => { events.push(`stop:${id}`); };
+    });
+    return id;
+  });
+  const Consumer = memo(function Consumer() {
+    const id = useBunja(model);
+    renders.push(id);
+    useEffect(() => { commits.push(id); }, []);
+    return createElement("span", null, id);
+  });
+  const tree = (mode: "visible" | "hidden") =>
+    createElement(BunjaStoreContext.Provider, { value: store },
+      createElement(Activity, { mode, children: createElement(Consumer) })
+    );
+  let renderer: ReactTestRenderer | undefined;
+  try {
+    await act(async () => { renderer = create(tree("visible")); });
+    deepStrictEqual(events, ["start:1"]);
+    await act(async () => { renderer!.update(tree("hidden")); });
+    await settle();
+    deepStrictEqual(events, ["start:1", "stop:1"]);
+    deepStrictEqual(renders, [1]);
+    deepStrictEqual(store.snapshot().instances, []);
+    await act(async () => { renderer!.update(tree("visible")); });
+    // The still-memoized child first replays its effect from the original
+    // render. The hook then renders again and binds the new instance.
+    deepStrictEqual(commits, [1, 1]);
+    deepStrictEqual(renders, [1, 2]);
+    deepStrictEqual(renderer!.root.findByType("span").children, ["2"]);
+    deepStrictEqual(events, ["start:1", "stop:1", "start:2"]);
+    await act(async () => { renderer!.unmount(); });
+    renderer = undefined;
+    await settle();
+    deepStrictEqual(events, ["start:1", "stop:1", "start:2", "stop:2"]);
+    deepStrictEqual(store.snapshot().instances, []);
+  } finally {
+    if (renderer) {
+      await act(async () => { renderer?.unmount(); });
+      await settle();
+    }
+    store.dispose();
+  }
 });

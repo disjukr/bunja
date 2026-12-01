@@ -413,6 +413,7 @@ export class BunjaStore {
       value: resolved.value,
       mount: resolved.mount,
       deps: resolved.deps.map(({ value }) => value),
+      _isDisposed: resolved.instance.isDisposed,
     };
     if (__DEV__) {
       result.bunjaInstance = resolved.instance;
@@ -985,6 +986,8 @@ export interface BunjaStoreGetResult<T> {
   mount: () => () => void;
   deps: unknown[];
   bunjaInstance?: BunjaInstance;
+  /** @internal Stable per instance; detects replay after its final release. */
+  _isDisposed: () => boolean;
 }
 
 export interface BunjaStorePrebakeResult {
@@ -1209,6 +1212,7 @@ abstract class RefCounter {
 class BunjaInstance extends RefCounter {
   #cleanup: (() => void) | undefined;
   #disposed = false;
+  readonly isDisposed = (): boolean => this.#disposed;
   constructor(
     public readonly id: string,
     public readonly baseId: string,
